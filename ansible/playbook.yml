@@ -1,0 +1,127 @@
+---
+- name: Configure LightWatch Azure Virtual Machine
+  hosts: lightwatch
+  become: true
+
+  vars:
+    lightwatch_root: /var/www/lightwatch
+    lightwatch_release: /var/www/lightwatch/releases/bootstrap
+    lightwatch_repo: https://github.com/DeepSudeep11/LightWatch.git
+
+  tasks:
+
+    - name: Update Ubuntu package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install required system packages
+      ansible.builtin.apt:
+        name:
+          - nginx
+          - git
+          - unzip
+          - curl
+          - ca-certificates
+        state: present
+
+    - name: Download NodeSource setup script
+      ansible.builtin.get_url:
+        url: https://deb.nodesource.com/setup_22.x
+        dest: /tmp/nodesource_setup.sh
+        mode: '0755'
+
+    - name: Configure NodeSource repository
+      ansible.builtin.command:
+        cmd: bash /tmp/nodesource_setup.sh
+        creates: /etc/apt/sources.list.d/nodesource.list
+
+    - name: Install Node.js 22
+      ansible.builtin.apt:
+        name: nodejs
+        state: present
+        update_cache: true
+
+    - name: Create LightWatch directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: '0755'
+      loop:
+        - "{{ lightwatch_root }}"
+        - "{{ lightwatch_root }}/releases"
+        - "{{ lightwatch_release }}"
+
+    - name: Clone LightWatch repository
+      ansible.builtin.git:
+        repo: "{{ lightwatch_repo }}"
+        dest: /opt/lightwatch-source
+        version: main
+        update: true
+        force: true
+
+    - name: Copy application files to bootstrap release
+      ansible.builtin.copy:
+        src: /opt/lightwatch-source/site/
+        dest: "{{ lightwatch_release }}/"
+        remote_src: true
+        owner: www-data
+        group: www-data
+        mode: preserve
+
+    - name: Set LightWatch application directory ownership
+      ansible.builtin.file:
+        path: "{{ lightwatch_root }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        recurse: true
+
+    - name: Configure Nginx virtual host
+      ansible.builtin.template:
+        src: templates/lightwatch.conf.j2
+        dest: /etc/nginx/sites-available/lightwatch
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart Nginx
+
+    - name: Enable LightWatch Nginx site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/lightwatch
+        dest: /etc/nginx/sites-enabled/lightwatch
+        state: link
+      notify: Restart Nginx
+
+    - name: Disable default Nginx site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Restart Nginx
+
+    - name: Point current release to bootstrap
+      ansible.builtin.file:
+        src: "{{ lightwatch_release }}"
+        dest: "{{ lightwatch_root }}/current"
+        state: link
+        force: true
+      notify: Restart Nginx
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command:
+        cmd: nginx -t
+      changed_when: false
+
+    - name: Enable and start Nginx
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Restart Nginx
+      ansible.builtin.service:
+        name: nginx
+        state: restarted

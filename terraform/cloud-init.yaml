@@ -1,0 +1,71 @@
+
+#cloud-config
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - nginx
+  - git
+  - unzip
+  - curl
+  - ca-certificates
+
+write_files:
+  - path: /etc/nginx/sites-available/lightwatch
+    owner: root:root
+    permissions: '0644'
+    content: |
+      server {
+          listen 80;
+          listen [::]:80;
+
+          server_name _;
+
+          root /var/www/lightwatch/current;
+          index index.html;
+
+          location / {
+              try_files $uri $uri/ =404;
+          }
+
+          location = /health.json {
+              default_type application/json;
+          }
+
+          location = /version.json {
+              default_type application/json;
+          }
+
+          location ~ /\. {
+              deny all;
+          }
+      }
+
+runcmd:
+  - |
+    curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
+    bash /tmp/nodesource_setup.sh
+    apt-get install -y nodejs
+
+  - mkdir -p /var/www/lightwatch/releases/bootstrap
+
+  - git clone --depth 1 https://github.com/DeepSudeep11/LightWatch.git /tmp/lightwatch-bootstrap
+
+  - cp -a /tmp/lightwatch-bootstrap/site/. /var/www/lightwatch/releases/bootstrap/
+
+  - ln -sfn /var/www/lightwatch/releases/bootstrap /var/www/lightwatch/current
+
+  - chown -R www-data:www-data /var/www/lightwatch
+
+  - ln -sfn /etc/nginx/sites-available/lightwatch /etc/nginx/sites-enabled/lightwatch
+
+  - rm -f /etc/nginx/sites-enabled/default
+
+  - nginx -t
+
+  - systemctl enable nginx
+
+  - systemctl restart nginx
+
+  - echo "LightWatch cloud-init configuration completed" > /var/log/lightwatch-cloud-init.log
