@@ -1,4 +1,3 @@
-
 output "resource_group_name" {
   description = "Existing Azure resource group"
   value       = data.azurerm_resource_group.existing.name
@@ -47,4 +46,19 @@ output "managed_identity_client_id" {
 output "managed_identity_principal_id" {
   description = "Managed Identity Principal ID"
   value       = azurerm_user_assigned_identity.lightwatch.principal_id
+}
+
+output "storage_account_name" {
+  description = "LightWatch Azure Storage Account"
+  value       = azurerm_storage_account.lightwatch.name
+}
+
+output "storage_container_name" {
+  description = "Private LightWatch release container"
+  value       = azurerm_storage_container.lightwatch_releases.name
+}
+
+output "storage_account_id" {
+  description = "LightWatch Storage Account resource ID"
+  value       = azurerm_storage_account.lightwatch.id
 }
