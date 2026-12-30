@@ -1,5 +1,5 @@
 
-name: LightWatch CI Pipeline
+name: LightWatch CI/CD Pipeline
 
 on:
   push:
@@ -15,11 +15,24 @@ on:
 permissions:
   contents: read
 
+# CI runs independently. Production deployments are serialized below.
 concurrency:
   group: lightwatch-ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  LIGHTWATCH_VERSION: "2.0.0"
+  STORAGE_ACCOUNT: lightwatchst11lw2026
+  STORAGE_CONTAINER: lightwatch-releases
+  RESOURCE_GROUP: RG-Birlasoft11
+  VM_NAME: lightwatch-vm
+
 jobs:
+
+  # ==========================================
+  # JOB 1: TEST AND PACKAGE
+  # ==========================================
+
   test-and-package:
     name: Test and Package LightWatch
     runs-on: ubuntu-latest
@@ -36,7 +49,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
       - name: Run application tests
         run: node --test tests/logic.test.js
@@ -54,6 +67,7 @@ jobs:
           test -s site/app.js
           test -s site/health.json
           test -s site/version.json
+
           echo "All required website files are present."
 
       - name: Smoke test website
@@ -89,7 +103,7 @@ jobs:
           with open(version_file, "r", encoding="utf-8") as file:
               version_data = json.load(file)
 
-          version_data["version"] = "2.0.0"
+          version_data["version"] = os.environ["LIGHTWATCH_VERSION"]
           version_data["commit"] = os.environ["GITHUB_SHA"]
 
           with open(version_file, "w", encoding="utf-8") as file:
@@ -103,17 +117,171 @@ jobs:
         run: |
           mkdir -p release
 
-          zip -r release/lightwatch-v2.0.0.zip site/
+          zip -r release/lightwatch-v${LIGHTWATCH_VERSION}.zip site/
 
           cd release
-          sha256sum lightwatch-v2.0.0.zip > lightwatch-v2.0.0.zip.sha256
+
+          sha256sum \
+            lightwatch-v${LIGHTWATCH_VERSION}.zip \
+            > lightwatch-v${LIGHTWATCH_VERSION}.zip.sha256
+
+          echo "Release package created:"
+          ls -lh
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lightwatch-v2.0.0-${{ github.sha }}
+          name: lightwatch-release-${{ github.sha }}
           path: |
-            release/lightwatch-v2.0.0.zip
-            release/lightwatch-v2.0.0.zip.sha256
+            release/lightwatch-v${{ env.LIGHTWATCH_VERSION }}.zip
+            release/lightwatch-v${{ env.LIGHTWATCH_VERSION }}.zip.sha256
           if-no-files-found: error
           retention-days: 30
+
+  # ==========================================
+  # JOB 2: DEPLOY TO AZURE
+  # ==========================================
+
+  deploy:
+    name: Deploy LightWatch to Azure VM
+    runs-on: ubuntu-latest
+
+    needs:
+      - test-and-package
+
+    # Never deploy pull requests or manual runs on other branches.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main')
+
+    permissions:
+      contents: read
+      id-token: write
+
+    # Prevent overlapping production deployments.
+    concurrency:
+      group: lightwatch-production
+      cancel-in-progress: false
+
+    steps:
+
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: lightwatch-release-${{ github.sha }}
+          path: release
+
+      - name: Verify deployment files
+        run: |
+          test -s release/lightwatch-v${LIGHTWATCH_VERSION}.zip
+          test -s release/lightwatch-v${LIGHTWATCH_VERSION}.zip.sha256
+          test -s scripts/deploy-on-vm.sh
+
+          cd release
+          sha256sum -c lightwatch-v${LIGHTWATCH_VERSION}.zip.sha256
+
+      # ------------------------------------------
+      # AZURE OIDC LOGIN
+      # ------------------------------------------
+
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify Azure identity
+        run: |
+          az account show \
+            --query "{Subscription:id,Tenant:tenantId,User:user.name}" \
+            --output table
+
+      # ------------------------------------------
+      # UPLOAD ARTIFACTS TO PRIVATE BLOB
+      # ------------------------------------------
+
+      - name: Upload release ZIP to Blob Storage
+        run: |
+          az storage blob upload \
+            --account-name "$STORAGE_ACCOUNT" \
+            --container-name "$STORAGE_CONTAINER" \
+            --name "releases/${GITHUB_SHA}/lightwatch-v${LIGHTWATCH_VERSION}.zip" \
+            --file "release/lightwatch-v${LIGHTWATCH_VERSION}.zip" \
+            --auth-mode login \
+            --overwrite true \
+            --output none
+
+      - name: Upload SHA256 checksum
+        run: |
+          az storage blob upload \
+            --account-name "$STORAGE_ACCOUNT" \
+            --container-name "$STORAGE_CONTAINER" \
+            --name "releases/${GITHUB_SHA}/lightwatch-v${LIGHTWATCH_VERSION}.zip.sha256" \
+            --file "release/lightwatch-v${LIGHTWATCH_VERSION}.zip.sha256" \
+            --auth-mode login \
+            --overwrite true \
+            --output none
+
+      - name: Upload VM deployment script
+        run: |
+          az storage blob upload \
+            --account-name "$STORAGE_ACCOUNT" \
+            --container-name "$STORAGE_CONTAINER" \
+            --name "scripts/deploy-on-vm.sh" \
+            --file "scripts/deploy-on-vm.sh" \
+            --auth-mode login \
+            --overwrite true \
+            --output none
+
+      # ------------------------------------------
+      # EXECUTE DEPLOYMENT ON AZURE VM
+      # ------------------------------------------
+
+      - name: Deploy release through Azure VM Run Command
+        run: |
+          ZIP_NAME="lightwatch-v${LIGHTWATCH_VERSION}.zip"
+
+          az vm run-command invoke \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$VM_NAME" \
+            --command-id RunShellScript \
+            --scripts "
+              set -euo pipefail
+
+              az login --identity \
+                --client-id 4bad2be1-fc79-4da7-b155-21d31017d0f0 \
+                --output none
+
+              az storage blob download \
+                --account-name '$STORAGE_ACCOUNT' \
+                --container-name '$STORAGE_CONTAINER' \
+                --name 'scripts/deploy-on-vm.sh' \
+                --file /tmp/lightwatch-deploy-on-vm.sh \
+                --auth-mode login \
+                --overwrite true \
+                --output none
+
+              chmod 700 /tmp/lightwatch-deploy-on-vm.sh
+
+              bash /tmp/lightwatch-deploy-on-vm.sh \
+                '$STORAGE_ACCOUNT' \
+                '$STORAGE_CONTAINER' \
+                'releases/${GITHUB_SHA}/$ZIP_NAME' \
+                'releases/${GITHUB_SHA}/$ZIP_NAME.sha256' \
+                '$LIGHTWATCH_VERSION' \
+                '${GITHUB_SHA}'
+            " \
+            --output json
+
+      - name: Deployment completed
+        if: success()
+        run: |
+          echo "LightWatch deployment completed."
+          echo "Version: $LIGHTWATCH_VERSION"
+          echo "Commit: $GITHUB_SHA"
+          echo "VM: $VM_NAME"
