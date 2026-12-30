@@ -18,7 +18,7 @@ permissions:
 # CI runs independently. Production deployments are serialized below.
 concurrency:
   group: lightwatch-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   LIGHTWATCH_VERSION: "2.0.0"
@@ -246,12 +246,12 @@ jobs:
         run: |
           ZIP_NAME="lightwatch-v${LIGHTWATCH_VERSION}.zip"
 
-          az vm run-command invoke \
+          RUN_COMMAND_OUTPUT=$(az vm run-command invoke \
             --resource-group "$RESOURCE_GROUP" \
             --name "$VM_NAME" \
             --command-id RunShellScript \
             --scripts "
-              set -euo pipefail
+              set -eu
 
               az login --identity \
                 --client-id 4bad2be1-fc79-4da7-b155-21d31017d0f0 \
@@ -276,7 +276,16 @@ jobs:
                 '$LIGHTWATCH_VERSION' \
                 '${GITHUB_SHA}'
             " \
-            --output json
+            --output json)
+
+          echo "$RUN_COMMAND_OUTPUT"
+
+          if ! grep -Fq "LIGHTWATCH DEPLOYMENT SUCCESSFUL" <<< "$RUN_COMMAND_OUTPUT"; then
+            echo "::error::VM deployment did not report successful completion."
+            exit 1
+          fi
+
+          echo "Deployment success confirmed."
 
       - name: Deployment completed
         if: success()
