@@ -60,7 +60,7 @@ test('resolves a report and permits a later report for the asset', () => {
 
     assert.deepEqual(
         L.totals(next),
-        { total: 2, open: 1, resolved: 1 }
+        { total: 999, open: 1, resolved: 1 }
     );
 });
 
