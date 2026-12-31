@@ -1,0 +1,219 @@
+name: LightWatch Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: "Commit SHA of the release to restore"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lightwatch-production
+  cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP: RG-Birlasoft11
+  VM_NAME: lightwatch-vm
+
+jobs:
+  rollback:
+    name: Rollback LightWatch on Azure VM
+    runs-on: ubuntu-latest
+
+    if: github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Validate selected release commit
+        env:
+          TARGET_COMMIT: ${{ inputs.release_commit }}
+        run: |
+          if [[ ! "$TARGET_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Enter a valid 40-character lowercase commit SHA."
+            exit 1
+          fi
+
+          echo "Selected rollback commit: $TARGET_COMMIT"
+
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify Azure identity
+        run: |
+          az account show \
+            --query "{Subscription:id,Tenant:tenantId}" \
+            --output table
+
+      - name: Execute controlled rollback
+        env:
+          TARGET_COMMIT: ${{ inputs.release_commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REMOTE_SCRIPT=$(cat <<'REMOTE'
+          set -Eeuo pipefail
+
+          ROOT="/var/www/lightwatch"
+          CURRENT="$ROOT/current"
+          TARGET_COMMIT="__TARGET_COMMIT__"
+          TARGET_RELEASE="$ROOT/releases/2.0.0-$TARGET_COMMIT"
+          LOG_FILE="/var/log/lightwatch/rollbacks.log"
+
+          ORIGINAL_RELEASE="$(readlink -f "$CURRENT")"
+          SWITCHED=false
+
+          switch_release() {
+              ln -sfn "$1" "$ROOT/current.rollback.new"
+              mv -Tf "$ROOT/current.rollback.new" "$CURRENT"
+          }
+
+          on_error() {
+              local exit_code="$1"
+              trap - ERR
+              set +e
+
+              echo "ERROR: Rollback validation failed."
+
+              if [[ "$SWITCHED" == "true" ]]; then
+                  echo "Restoring original release: $ORIGINAL_RELEASE"
+
+                  switch_release "$ORIGINAL_RELEASE"
+
+                  nginx -t && systemctl reload nginx
+
+                  if curl --fail --silent \
+                      http://127.0.0.1/health.json >/dev/null; then
+                      echo "Original release restored and healthy."
+                  else
+                      echo "CRITICAL: Original release health check failed."
+                  fi
+              fi
+
+              exit "$exit_code"
+          }
+
+          trap 'on_error $?' ERR
+
+          echo "=== ROLLBACK PRE-FLIGHT ==="
+
+          [[ -d "$ORIGINAL_RELEASE" ]]
+          [[ -d "$TARGET_RELEASE" ]]
+
+          for file in index.html styles.css logic.js app.js health.json version.json; do
+              test -s "$TARGET_RELEASE/$file"
+          done
+
+          python3 - "$TARGET_RELEASE/version.json" "$TARGET_COMMIT" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              data = json.load(file)
+
+          if data.get("version") != "2.0.0":
+              raise SystemExit("Invalid release version")
+
+          if data.get("commit") != sys.argv[2]:
+              raise SystemExit("Release commit mismatch")
+
+          print("Target release metadata verified.")
+          PY
+
+          nginx -t
+
+          echo "Original release: $ORIGINAL_RELEASE"
+          echo "Target release:   $TARGET_RELEASE"
+
+          if [[ "$ORIGINAL_RELEASE" == "$TARGET_RELEASE" ]]; then
+              echo "Selected release is already active."
+              echo "LIGHTWATCH ROLLBACK SUCCESSFUL"
+              exit 0
+          fi
+
+          echo "=== SWITCHING RELEASE ==="
+
+          switch_release "$TARGET_RELEASE"
+          SWITCHED=true
+
+          nginx -t
+          systemctl reload nginx
+
+          echo "=== VALIDATING APPLICATION ==="
+
+          HEALTH_OK=false
+
+          for attempt in $(seq 1 15); do
+              if curl --fail --silent \
+                  http://127.0.0.1/health.json >/dev/null; then
+                  HEALTH_OK=true
+                  break
+              fi
+              sleep 2
+          done
+
+          [[ "$HEALTH_OK" == "true" ]]
+
+          curl --fail --silent \
+              http://127.0.0.1/health.json |
+              grep -q '"status":"ok"'
+
+          curl --fail --silent \
+              http://127.0.0.1/version.json |
+              python3 -c '
+          import json
+          import sys
+
+          data = json.load(sys.stdin)
+
+          if data.get("commit") != sys.argv[1]:
+              raise SystemExit("Live commit mismatch")
+
+          if data.get("version") != "2.0.0":
+              raise SystemExit("Live version mismatch")
+
+          print("Live release verified:", data["commit"])
+          ' "$TARGET_COMMIT"
+
+          mkdir -p "$(dirname "$LOG_FILE")"
+
+          printf '%s | target=%s | previous=%s | status=SUCCESS\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              "$TARGET_RELEASE" \
+              "$ORIGINAL_RELEASE" >> "$LOG_FILE"
+
+          trap - ERR
+
+          echo "LIGHTWATCH ROLLBACK SUCCESSFUL"
+          echo "Active release: $(readlink -f "$CURRENT")"
+          REMOTE
+          )
+
+          REMOTE_SCRIPT="${REMOTE_SCRIPT//__TARGET_COMMIT__/$TARGET_COMMIT}"
+
+          RUN_COMMAND_OUTPUT=$(az vm run-command invoke \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$VM_NAME" \
+            --command-id RunShellScript \
+            --scripts "$REMOTE_SCRIPT" \
+            --output json)
+
+          echo "$RUN_COMMAND_OUTPUT"
+
+          if ! grep -Fq "LIGHTWATCH ROLLBACK SUCCESSFUL" <<< "$RUN_COMMAND_OUTPUT"; then
+            echo "::error::Rollback did not report successful completion."
+            exit 1
+          fi
+
+          echo "Rollback success confirmed."
