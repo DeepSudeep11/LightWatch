@@ -1,0 +1,60 @@
+groups:
+  - name: lightwatch_recording_rules
+    interval: 15s
+    rules:
+      - record: lightwatch:probe_success
+        expr: probe_success{job="blackbox_lightwatch", instance="http://127.0.0.1/"}
+
+      - record: lightwatch:availability_5m
+        expr: avg_over_time(probe_success{job="blackbox_lightwatch", instance="http://127.0.0.1/"}[5m]) * 100
+
+      - record: lightwatch:probes_observed_5m
+        expr: count_over_time(probe_success{job="blackbox_lightwatch", instance="http://127.0.0.1/"}[5m])
+
+      - record: lightwatch:response_time_avg_5m_ms
+        expr: avg_over_time(probe_duration_seconds{job="blackbox_lightwatch", instance="http://127.0.0.1/"}[5m]) * 1000
+
+      - record: lightwatch:response_time_p95_5m_ms
+        expr: |
+          (
+            quantile_over_time(
+              0.95,
+              probe_duration_seconds{job="blackbox_lightwatch", instance="http://127.0.0.1/"}[5m]
+            ) * 1000
+          )
+          and on (instance, job)
+          (count_over_time(probe_duration_seconds{job="blackbox_lightwatch", instance="http://127.0.0.1/"}[5m]) >= 10)
+
+  - name: lightwatch_alerts
+    interval: 15s
+    rules:
+      - alert: LightWatchProbeFailure
+        expr: probe_success{job="blackbox_lightwatch", instance="http://127.0.0.1/"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: lightwatch
+        annotations:
+          summary: LightWatch application homepage probe is failing
+          description: The local Blackbox probe to the Nginx-served application homepage has failed continuously for at least one minute.
+
+      - alert: LightWatchProbeMissing
+        expr: |
+          absent_over_time(probe_success{job="blackbox_lightwatch", instance="http://127.0.0.1/"}[1m])
+          or up{job="blackbox_lightwatch", instance="http://127.0.0.1/"} == 0
+        labels:
+          severity: warning
+          service: lightwatch
+        annotations:
+          summary: LightWatch probe data is missing
+          description: Prometheus has no successful scrape data for the LightWatch application homepage target during the last minute.
+
+      - alert: LightWatchHighLatency
+        expr: probe_duration_seconds{job="blackbox_lightwatch", instance="http://127.0.0.1/"} > 0.5
+        for: 2m
+        labels:
+          severity: warning
+          service: lightwatch
+        annotations:
+          summary: LightWatch probe latency exceeds 500 ms
+          description: The observed HTTP probe duration has remained above the 500 ms demo threshold for two minutes.

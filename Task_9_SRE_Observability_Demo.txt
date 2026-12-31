@@ -1,0 +1,364 @@
+LIGHTWATCH TASK 9: SRE AND OBSERVABILITY
+========================================
+
+PURPOSE AND CURRENT STATE
+=========================
+
+This guide explains the Task 9 monitoring setup, what each dashboard section
+means, and how to demonstrate it. The application, Nginx site, Terraform, and
+CI/CD workflow were not changed for this task.
+
+The Azure VM already runs these services:
+
+  Nginx                 Serves the LightWatch static site and HTTP logs.
+  Blackbox Exporter     Requests the LightWatch health URL and reports probe
+              success, HTTP status, and duration.
+  Prometheus            Scrapes Blackbox Exporter and Node Exporter every
+              15 seconds, stores the samples, and evaluates rules.
+  Node Exporter         Exposes guest CPU, memory, and filesystem metrics.
+  Grafana OSS           Reads Prometheus and presents the SRE dashboard.
+
+The dashboard's primary Blackbox job probes the user-facing Nginx application
+homepage locally. A separate Blackbox job continues to probe the deployment
+health endpoint, so both the actual app page and its health contract are checked:
+
+  Application: http://127.0.0.1/
+  Health:      http://127.0.0.1/health.json
+
+The dashboard and repeatable provisioning files are under:
+
+  LightWatch/monitoring/
+
+They have already been applied to the current VM. The installer saves a backup
+of the prior monitoring files and restarts Prometheus and Grafana only. It does
+not restart Nginx or modify the application.
+
+
+HOW TO OPEN THE SERVICES
+========================
+
+The existing SSH tunnel maps the VM services to these local URLs:
+
+  LightWatch   http://127.0.0.1:18080
+  Grafana      http://127.0.0.1:13000
+  Prometheus   http://127.0.0.1:19090
+
+The Task 9 dashboard URL is:
+
+  http://127.0.0.1:13000/d/lightwatch-sre/lightwatch-sre
+
+Use the existing Grafana login. Do not expose Prometheus, Node Exporter, or
+Blackbox Exporter ports publicly. Grafana's Prometheus datasource connects to
+127.0.0.1:9090 on the VM.
+
+If the tunnel is not running, from the LightWatch directory run:
+
+  ./scripts/tunnel.sh status
+  ./scripts/tunnel.sh start
+
+Check the app before the demonstration:
+
+  curl -i http://127.0.0.1:18080/health.json
+
+Expected result: HTTP 200 and a JSON body with status "ok". Keep the tunnel
+running while using Grafana and Prometheus.
+
+
+WHAT THE DASHBOARD SHOWS
+========================
+
+1. Availability and SLI
+-----------------------
+
+  HTTP Probe
+    Current Blackbox result. 1 means the HTTP health request succeeded;
+    0 means the request failed. NO DATA means Prometheus has no current
+    sample. Missing data is not the same as a failed request.
+
+  Observed Availability (5m)
+    Successful probe samples divided by all observed probe samples in the
+    rolling five-minute window, expressed as a percentage. This is the
+    demo Service Level Indicator (SLI).
+
+  Observed Probe Samples (5m)
+    The number of samples used for that five-minute SLI. Always report this
+    count with the percentage so the audience can judge the evidence size.
+
+  Demo SLO and error budget
+    The target is 99% successful probes. The corresponding error budget is
+    1%. The panel shows the estimated remaining share of that error budget.
+    This five-minute view is a demonstration window, not a production
+    monthly availability commitment.
+
+  No-data behavior
+    If there are no samples, the SLI and sample panel show NO DATA rather
+    than claiming 0% availability. A separate Prometheus alert identifies
+    missing probe samples or a down scrape target.
+
+2. Response time
+----------------
+
+  Current HTTP Probe Duration
+    The latest Blackbox request duration, converted from seconds to
+    milliseconds.
+
+  HTTP Probe Duration graph
+    Shows the rolling five-minute mean and p95. The p95 is hidden until at
+    least 10 duration samples are available. At a 15-second scrape interval,
+    a complete five-minute window normally has about 20 samples.
+
+  Demo threshold
+    500 ms is the latency threshold used by the dashboard and sustained
+    latency alert. It is a demonstration threshold, not a measured user
+    experience commitment.
+
+3. HTTP service
+---------------
+
+  HTTP Status Code
+    The status returned by the probed health URL. A normal healthy response
+    is 200.
+
+  HTTP Probe Failures
+    A value of 1 means the Blackbox HTTP check failed; 0 means it succeeded.
+    This measures the health check, not all requests made by app users.
+
+  Request counts
+    No Nginx request-counter exporter is configured. Do not claim that the
+    probe series is a visitor or transaction count. Use Nginx access/error
+    logs for server-side HTTP diagnostics.
+
+4. VM resources
+---------------
+
+  CPU utilization
+    Derived from Node Exporter's CPU time series by subtracting the idle
+    share from total CPU time over five minutes.
+
+  Memory utilization
+    Derived from total guest memory minus currently available guest memory.
+    This is VM guest data, not an Azure platform metric.
+
+  Root filesystem utilization
+    Derived from used and total bytes for the VM's root filesystem. Temporary
+    and virtual filesystems are excluded.
+
+  Azure comparison
+    In Azure Portal, open the VM's Monitoring > Metrics. Select available
+    platform metrics such as Percentage CPU and disk/network activity and
+    compare the same time period. Azure platform metrics may not provide a
+    direct equivalent for guest memory or filesystem usage; use Node
+    Exporter for those guest measurements.
+
+5. Deployment evidence and annotations
+--------------------------------------
+
+  Deployment Evidence panel
+    Shows the verified V2 build, SHA, deployment time, and status. V1 is
+    explicitly marked as needing source evidence because no V1 deployment
+    record was found in the inspected VM log/recent Actions runs.
+
+  Dashboard annotations
+    An annotation marks a release time on the dashboard graphs, allowing
+    before/after metrics to be compared. The annotation layer is enabled,
+    but events are not automatically created: save them through an
+    authenticated Grafana user after verifying the release evidence.
+
+  Required annotation details
+    Release name (V1 or V2), GitHub Actions run ID/build ID, full commit SHA,
+    actual UTC deployment timestamp, and deployment status. Use the VM
+    deployment log and matching Actions run. A commit timestamp is not a
+    substitute for a deployment timestamp.
+
+6. Alerts
+---------
+
+  LightWatchProbeFailure
+    Fires when the HTTP health probe reports failure continuously for
+    one minute. It moves from pending to firing if the failure persists.
+
+  LightWatchHighLatency
+    Fires when observed probe duration remains above 500 ms for two minutes.
+
+  LightWatchProbeMissing
+    Warns when there are no probe samples for one minute or Prometheus reports
+    the Blackbox scrape target as down. This distinguishes a monitoring-data
+    gap from an HTTP failure.
+
+  Alert states
+    Open Prometheus at http://127.0.0.1:19090/alerts to see rule state and
+    pending/firing details. The Grafana dashboard table shows currently
+    pending or firing alert series. After recovery, the alert becomes
+    inactive/resolved and disappears from the active table; capture the
+    firing view and the recovered/inactive view to show the transition.
+
+  Notifications
+    No Alertmanager or notification receiver is configured. The alerts are
+    visible in Prometheus/Grafana; no email, chat, or external notification
+    delivery is claimed.
+
+
+STEP-BY-STEP DEMONSTRATION
+=========================
+
+Step 1: Confirm the application and tunnel
+  Open the app and health URL using the local ports above. Confirm the health
+  endpoint returns HTTP 200. Confirm the Grafana dashboard loads after login.
+
+Step 2: Establish a healthy baseline
+  In Grafana, set the dashboard time range to Last 15 minutes and refresh.
+  Confirm the probe is 1, HTTP status is 200, and the observed sample count is
+  increasing. Explain that NO DATA would mean absent telemetry, not failure.
+
+Step 3: Explain the SLI/SLO
+  Read the five-minute availability and sample count together. Explain that
+  availability is successful probes divided by observed probes; samples
+  missing from the window are not silently counted as failures. Point out the
+  99% demo SLO and 1% error budget. State that the five-minute SLI is only a
+  small demonstration sample.
+
+Step 4: Explain latency and HTTP status
+  Point out the current duration, five-minute mean, and p95 in milliseconds.
+  Explain the minimum 10-sample p95 gate and the 500 ms demo threshold. Confirm
+  the status panel reports 200 and the failure graph is 0 while healthy.
+
+Step 5: Explain VM resource measurements
+  Review CPU, memory, and root filesystem graphs. In Azure Portal, select the
+  VM and compare available platform metrics over the same UTC time window.
+  Explain that guest metrics come from Node Exporter and complement platform
+  metrics rather than replacing them.
+
+Step 6: Generate bounded HTTP traffic and inspect logs
+  Run exactly 30 requests from the computer hosting the tunnel:
+
+    for i in $(seq 1 30); do
+      curl -sS -o /dev/null \
+        -w '%{http_code} %{time_total}\n' \
+        http://127.0.0.1:18080/health.json
+    done
+
+  Each line reports an HTTP status and client-observed duration. Then inspect
+  the corresponding Nginx log tail on the VM:
+
+    ssh azureuser@20.219.28.99 \
+      'sudo tail -n 40 /var/log/nginx/access.log'
+    ssh azureuser@20.219.28.99 \
+      'sudo tail -n 40 /var/log/nginx/error.log'
+
+  Correlate request timestamps and status codes with the probe graph. A healthy
+  request should appear as HTTP 200 in the access log. The error log may be
+  empty when Nginx has had no errors; that is a valid result.
+
+Step 7: Demonstrate alert transitions (approval required)
+  Do not interrupt the VM without trainer approval and confirmation that the
+  test will not affect another team. If an outage test is approved, record the
+  UTC start time, then briefly stop Nginx:
+
+    ssh azureuser@20.219.28.99 'sudo systemctl stop nginx'
+
+  Keep the controlled test running long enough for the 15-second scrape and
+  one-minute alert pending period. In Prometheus Alerts, show the failure
+  progressing to firing. Then restore Nginx immediately:
+
+    ssh azureuser@20.219.28.99 'sudo systemctl start nginx'
+    curl -i http://127.0.0.1:18080/health.json
+
+  Confirm HTTP 200 returns and the alert becomes inactive/resolved after the
+  next successful probe. Record detection, mitigation, and recovery times.
+  Do not stop Grafana or Prometheus for this test. If an outage exercise is not
+  approved, explain the configured rule and show its current inactive state.
+
+Step 8: Add and explain the V2 annotation
+  Open the dashboard around the deployment time. Ctrl-click a graph at the
+  deployment timestamp, enter the title and description below, and save. In
+  the time picker, compare the five minutes before deployment with the five
+  minutes after deployment. Relate any observed change to the matching Actions
+  run; do not imply causation if the measurements do not support it.
+
+Step 9: Present evidence and limitations
+  Capture the healthy dashboard, alert firing/recovery if approved, release
+  annotations, bounded HTTP results, Nginx logs, matching pipeline run, and
+  Azure Portal metric comparison. Explain that this local probe is not
+  internet-wide availability and that a VM outage also stops its local
+  Prometheus/Grafana monitoring.
+
+
+VERIFIED RELEASE DATA FOR ANNOTATIONS
+=====================================
+
+The VM deployment log is:
+
+  /var/log/lightwatch/deployments.log
+
+Observed V2 deployment:
+
+  Version:          2.0.0
+  Commit SHA:       c8ca2d7c1946db856c7ec74205565426738e7aab
+  Deployment status: SUCCESS
+  Deployment start: 2026-12-30T14:26:35Z
+  Deployment end:   2026-12-30T14:26:37Z
+  Actions run:      #5, build/run ID 52769658251
+  Actions result:   SUCCESS
+
+Enter the V2 annotation as follows:
+
+  Title:
+    V2 deployment SUCCESS
+
+  Description:
+    build_id=52769658251
+    sha=c8ca2d7c1946db856c7ec74205565426738e7aab
+    deployed_at=2026-12-30T14:26:35Z
+    status=SUCCESS
+
+For the V2 before/after comparison, use these UTC windows:
+
+  Before: 2026-12-30 14:21:35Z to 2026-12-30 14:26:35Z
+  After:  2026-12-30 14:26:35Z to 2026-12-30 14:31:35Z
+
+V1 metadata is not available in the inspected VM deployment log or recent
+Actions runs. The older successful Actions run #4 points to commit 0af5c46,
+whose checked-in version.json is already 2.0.0; it is not V1 deployment evidence.
+Before adding a V1 annotation, retrieve its real build ID, SHA, deployment
+timestamp, and result from the original V1 pipeline evidence. Do not use a
+commit time or invent a V1 deployment marker.
+
+
+IMPORTANT LIMITATIONS
+=====================
+
+1. The Blackbox probe originates on the VM and checks its local Nginx endpoint.
+   It does not represent availability from the public internet or from users'
+   networks.
+
+2. Prometheus, Grafana, Blackbox Exporter, and Node Exporter share the VM. If the
+   VM is unavailable, its co-located monitoring view may also be unavailable.
+   Use Azure Monitor platform metrics/VM availability or an approved external
+   probe to recognize that blind spot.
+
+3. LightWatch is a static browser-side application. Browser fault reports do not
+   create server-side transactions. Do not invent transaction rates or
+   distributed traces. Nginx logs are the configured server-side HTTP evidence.
+
+4. No request-count exporter, log aggregation/Loki, or notification receiver is
+   configured. These are optional extensions, not part of the evidence presented
+   by this Task 9 setup.
+
+5. The 99% SLO, 1% error budget, and 500 ms latency value are demo thresholds.
+   Report the observed probe count and time window whenever presenting the SLI.
+
+
+TASK 9 EVIDENCE CHECKLIST
+========================
+
+  [ ] Grafana OSS dashboard opens through the existing local SSH tunnel.
+  [ ] Availability, probe value, sample count, and NO DATA distinction explained.
+  [ ] 99% demo SLO, 1% budget, and observed-sample denominator explained.
+  [ ] Current duration, p95 sample gate, and 500 ms threshold explained.
+  [ ] HTTP status and probe failures shown; no false request count is claimed.
+  [ ] CPU, memory, and filesystem shown and compared with Azure metrics.
+  [ ] V2 annotation includes verified build ID, SHA, UTC time, and status.
+  [ ] V1 annotation uses verified V1 pipeline evidence, if available.
+  [ ] Alert pending/firing/recovery shown, or the approved-test limitation stated.
+  [ ] Bounded HTTP requests and corresponding Nginx logs reviewed.
+  [ ] Local-probe and co-located-monitoring limitations explained.

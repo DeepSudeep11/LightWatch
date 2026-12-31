@@ -1,0 +1,106 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#73BF69",
+        "name": "Deployments",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "mappings": [{ "options": { "0": { "text": "FAILURE", "color": "red" }, "1": { "text": "HEALTHY", "color": "green" } }, "type": "value" }], "noValue": "NO DATA", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 5, "x": 0, "y": 0 }, "id": 1, "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "center", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value" }, "targets": [{ "editorMode": "code", "expr": "lightwatch:probe_success{instance=\"http://127.0.0.1/\"}", "instant": true, "legendFormat": "Probe", "range": false, "refId": "A" }], "title": "HTTP Probe", "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "decimals": 2, "max": 100, "min": 0, "noValue": "NO DATA", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 99 }] }, "unit": "percent" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 5, "x": 5, "y": 0 }, "id": 2, "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "center", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value" }, "targets": [{ "editorMode": "code", "expr": "lightwatch:availability_5m{instance=\"http://127.0.0.1/\"}", "instant": true, "legendFormat": "5m SLI", "range": false, "refId": "A" }], "title": "Observed Availability (5m SLI, 99% SLO)", "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "noValue": "NO DATA", "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 10, "y": 0 }, "id": 3, "options": { "colorMode": "value", "graphMode": "none", "justifyMode": "center", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value" }, "targets": [{ "editorMode": "code", "expr": "lightwatch:probes_observed_5m{instance=\"http://127.0.0.1/\"}", "instant": true, "legendFormat": "Observed", "range": false, "refId": "A" }], "title": "Observed Probe Samples (5m)", "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "decimals": 1, "max": 100, "min": 0, "noValue": "NO DATA", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 100 }] }, "unit": "percent" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 5, "x": 14, "y": 0 }, "id": 4, "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "center", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value" }, "targets": [{ "editorMode": "code", "expr": "clamp_max(clamp_min((lightwatch:availability_5m{instance=\"http://127.0.0.1/\"} - 99) * 100, 0), 100)", "instant": true, "legendFormat": "Remaining", "range": false, "refId": "A" }], "title": "1% Error Budget Remaining (5m demo window)", "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "decimals": 1, "noValue": "NO DATA", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 500 }] }, "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 5, "x": 19, "y": 0 }, "id": 5, "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "center", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value" }, "targets": [{ "editorMode": "code", "expr": "probe_duration_seconds{job=\"blackbox_lightwatch\", instance=\"http://127.0.0.1/\"} * 1000", "instant": true, "legendFormat": "Current", "range": false, "refId": "A" }], "title": "Current HTTP Probe Duration (500 ms demo threshold)", "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "lineWidth": 2, "showPoints": "never" }, "noValue": "NO DATA: fewer than 10 samples", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 500 }] }, "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 }, "id": 6, "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "single", "sort": "none" } }, "targets": [{ "editorMode": "code", "expr": "lightwatch:response_time_p95_5m_ms{instance=\"http://127.0.0.1/\"}", "instant": false, "legendFormat": "p95 (5m, >=10 samples)", "range": true, "refId": "A" }, { "editorMode": "code", "expr": "lightwatch:response_time_avg_5m_ms{instance=\"http://127.0.0.1/\"}", "instant": false, "legendFormat": "Mean (5m)", "range": true, "refId": "B" }], "title": "HTTP Probe Duration (ms)", "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "noValue": "NO DATA", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 400 }] }, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 5 }, "id": 7, "options": { "colorMode": "value", "graphMode": "none", "justifyMode": "center", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value" }, "targets": [{ "editorMode": "code", "expr": "probe_http_status_code{job=\"blackbox_lightwatch\", instance=\"http://127.0.0.1/\"}", "instant": true, "legendFormat": "HTTP status", "range": false, "refId": "A" }], "title": "HTTP Status Code", "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "lineWidth": 2, "showPoints": "never" }, "max": 1, "min": 0, "noValue": "NO DATA", "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 5 }, "id": 8, "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "single", "sort": "none" } }, "targets": [{ "editorMode": "code", "expr": "1 - probe_success{job=\"blackbox_lightwatch\", instance=\"http://127.0.0.1/\"}", "instant": false, "legendFormat": "Probe failure (1=failed)", "range": true, "refId": "A" }], "title": "HTTP Probe Failures", "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "lineWidth": 2, "showPoints": "never" }, "max": 100, "min": 0, "unit": "percent" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 13 }, "id": 9, "options": { "legend": { "displayMode": "hidden", "placement": "bottom", "showLegend": false }, "tooltip": { "mode": "single", "sort": "none" } }, "targets": [{ "editorMode": "code", "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"node_exporter\", mode=\"idle\"}[5m])))", "instant": false, "legendFormat": "CPU utilization", "range": true, "refId": "A" }], "title": "VM CPU Utilization", "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "lineWidth": 2, "showPoints": "never" }, "max": 100, "min": 0, "unit": "percent" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 13 }, "id": 10, "options": { "legend": { "displayMode": "hidden", "placement": "bottom", "showLegend": false }, "tooltip": { "mode": "single", "sort": "none" } }, "targets": [{ "editorMode": "code", "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=\"node_exporter\"} / node_memory_MemTotal_bytes{job=\"node_exporter\"})", "instant": false, "legendFormat": "Memory utilization", "range": true, "refId": "A" }], "title": "VM Memory Utilization", "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "lineWidth": 2, "showPoints": "never" }, "max": 100, "min": 0, "unit": "percent" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 13 }, "id": 11, "options": { "legend": { "displayMode": "hidden", "placement": "bottom", "showLegend": false }, "tooltip": { "mode": "single", "sort": "none" } }, "targets": [{ "editorMode": "code", "expr": "100 * (1 - node_filesystem_avail_bytes{job=\"node_exporter\", fstype!~\"tmpfs|overlay|squashfs|ramfs\", mountpoint=\"/\"} / node_filesystem_size_bytes{job=\"node_exporter\", fstype!~\"tmpfs|overlay|squashfs|ramfs\", mountpoint=\"/\"})", "instant": false, "legendFormat": "Root filesystem utilization", "range": true, "refId": "A" }], "title": "VM Root Filesystem Utilization", "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "lightwatch-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false }, "noValue": "No pending or firing alerts", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }] } }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 26 }, "id": 12, "options": { "showHeader": true, "sortBy": [] }, "targets": [{ "editorMode": "code", "expr": "ALERTS{alertname=~\"LightWatchProbeFailure|LightWatchProbeMissing|LightWatchHighLatency\", alertstate=~\"pending|firing\"}", "format": "table", "instant": true, "range": false, "refId": "A" }], "title": "Active Alert States (pending / firing)", "type": "table"
+    },
+    {
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 20 },
+      "id": 13,
+      "options": {
+        "mode": "markdown",
+        "content": "### V2 deployment (observed)\n- Build ID: `52769658251` (Actions run #5, success)\n- Commit SHA: `c8ca2d7c1946db856c7ec74205565426738e7aab`\n- Deployment: `2026-12-30T14:26:35Z` to `2026-12-30T14:26:37Z`\n\n### V1 deployment\nNo V1 deployment record was present in the inspected VM log. Add its annotation only after verifying the original build ID, SHA, deployment timestamp, and status from pipeline evidence."
+      },
+      "title": "Deployment Evidence",
+      "type": "text"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["lightwatch", "sre", "observability"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "title": "LightWatch SRE and Observability",
+  "uid": "lightwatch-sre",
+  "version": 1
+}
